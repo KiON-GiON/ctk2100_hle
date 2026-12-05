@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.mid
+*.wav
+*.zip
+*.ic2
+roms/
+songs_mid/
