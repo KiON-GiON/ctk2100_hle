@@ -92,6 +92,7 @@ def parse_mid(path):
         end_pos = min(len(data), pos + trk_len)
         abs_tick = 0
         running = 0
+        track_cable = 1
         sysex_buf = bytearray()
         while pos < end_pos:
             delta, pos = read_vlq(data, pos, end_pos)
@@ -113,6 +114,8 @@ def parse_mid(path):
                     tempo = (mdata[0] << 16) | (mdata[1] << 8) | mdata[2]
                     raw_events.append((abs_tick, seq, 1, tempo))
                     seq += 1
+                elif mtype == 0x21 and mlen >= 1:
+                    track_cable = 0 if mdata[0] == 0 else 1
                 elif mtype == 0x2F:
                     break
             elif b in (0xF0, 0xF7):
@@ -158,18 +161,19 @@ def parse_mid(path):
                         raise ValueError(f"Invalid running status at offset {pos}")
                     status = running
                 cmd = status & 0xF0
+                cb = track_cable << 4
                 if cmd in (0xC0, 0xD0):
                     d1 = data[pos]
                     pos += 1
-                    pkt = [0x10 | (cmd >> 4), status, d1, 0]
+                    pkt = [cb | (cmd >> 4), status, d1, 0]
                 else:
                     d1 = data[pos]
                     d2 = data[pos + 1]
                     pos += 2
                     if cmd == 0x90 and d2 == 0:
-                        pkt = [0x18, 0x80 | (status & 0x0F), d1, 0]
+                        pkt = [cb | 0x08, 0x80 | (status & 0x0F), d1, 0]
                     else:
-                        pkt = [0x10 | (cmd >> 4), status, d1, d2]
+                        pkt = [cb | (cmd >> 4), status, d1, d2]
                 raw_events.append((abs_tick, seq, 0, pkt))
                 seq += 1
         pos = end_pos
