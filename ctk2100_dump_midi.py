@@ -89,6 +89,8 @@ def write_smf(path, events, bpm, sig_byte, total_ticks):
         by_ch.setdefault(ch32, []).append((tick, seq, status_hi, d1, d2))
 
     for ch32 in sorted(by_ch):
+        if not any(st == 0x90 and d2 > 0 for _, _, st, _, d2 in by_ch[ch32]):
+            continue
         port, ch = ch32 >> 4, ch32 & 0x0F
         tb = bytearray()
         name = f"{'Song' if port else 'Kbd/Rhy'} Ch {ch + 1}".encode("ascii")
@@ -140,6 +142,8 @@ class CtkCapturer:
         self.midi_hit = False
         self.in_main_proc = False
         self.capturing = False
+        self.in_setup = False
+        self.force_setup_emit = False
         self.events = []
         self.dropped = 0
         self.timer_writes = []
@@ -237,11 +241,20 @@ class CtkCapturer:
             if st < 0xF0:
                 if ch32 == 7 and st in (0x80, 0x90) and d1 in (33, 34, 37, 42):
                     return
-                raw_tk = self._musical_tick()
-                if self.base_tick is None:
-                    self.base_tick = raw_tk
-                mtick = max(0, raw_tk - self.base_tick)
+                if self.in_setup and st == 0xB0 and d1 in (0x78, 0x79, 0x7B):
+                    return
+                if self.in_setup:
+                    mtick = 0
+                else:
+                    raw_tk = self._musical_tick()
+                    if self.base_tick is None:
+                        self.base_tick = raw_tk
+                    mtick = max(0, raw_tk - self.base_tick)
                 self.events.append((mtick, ch32, st, d1 & 0x7F, d2 & 0x7F))
+
+        def on_msg_post(uc, addr, sz, ud):
+            if self.force_setup_emit and uc.reg_read(UC_ARM_REG_R0) in (0x15, 0x49, 0x4C, 0x4D, 0x50, 0x55, 0x56):
+                uc.reg_write(UC_ARM_REG_R1, uc.reg_read(UC_ARM_REG_R1) | 0x80)
 
         mu.hook_add(UC_HOOK_MEM_READ, on_read_usb, begin=0x50000000, end=0x50000FFF)
         mu.hook_add(UC_HOOK_MEM_READ, on_read_vic, begin=0xFFFFF000, end=0xFFFFFFFF)
@@ -252,6 +265,7 @@ class CtkCapturer:
         mu.hook_add(UC_HOOK_CODE, lambda u, a, s, d: (setattr(self, "midi_hit", True), setattr(self, "in_main_proc", True)), begin=0x18002E58, end=0x18002E58)
         mu.hook_add(UC_HOOK_CODE, lambda u, a, s, d: setattr(self, "in_main_proc", False), begin=0x1800029A, end=0x1800029A)
         mu.hook_add(UC_HOOK_CODE, on_midi_emit, begin=0x180065B8, end=0x180065B8)
+        mu.hook_add(UC_HOOK_CODE, on_msg_post, begin=0x180050BA, end=0x180050BA)
 
     def _run_main(self, n_insn):
         pc = self.mu.reg_read(UC_ARM_REG_PC)
@@ -366,10 +380,13 @@ class CtkCapturer:
         self.call_thumb(0x18013388)            # Enter Song Bank mode
         for _ in range(5):
             self.step_tick()
+        self.capturing = True
+        self.in_setup = True
+        self.force_setup_emit = True
         self.call_thumb(0x180139EA, song_idx)  # SelectSong
         for _ in range(5):
             self.step_tick()
-        self.capturing = True
+        self.in_setup = False
         self.base_tick = None
         self.diag = [0, 0, 0, 0]
         self.call_thumb(0x18013040)            # PlayStop -> Start
@@ -388,20 +405,23 @@ class CtkCapturer:
             if mt_now != last_mt:
                 if t_music_start is None:
                     t_music_start = self.cur_t
+                elif self.force_setup_emit:
+                    self.force_setup_emit = False
                 t_music_end = self.cur_t
                 last_mt = mt_now
                 stall = 0
-            elif len(self.events) > 0:
+            elif t_music_start is not None:
                 stall += 1
             if song_active:
                 seen_active = True
-            if (seen_active and song_active == 0) or (len(self.events) > 0 and stall >= 250):
+            if (seen_active and song_active == 0) or (t_music_start is not None and stall >= 250):
                 idle_after_stop += 1
                 if idle_after_stop >= 25:
                     break
             elif not playing_3550 and not seen_active and (self.cur_t - t_start > 500):
                 break
         self.capturing = False
+        self.force_setup_emit = False
         self.call_thumb(0x1800F018)            # ClockStop
         mtick = max(0, last_mt - (self.base_tick or 0))
         dt_s = ((t_music_end - t_music_start) / 250.0) if t_music_start else ((self.cur_t - t_start) / 250.0)
@@ -426,6 +446,9 @@ class CtkCapturer:
         self.events.clear()
         self.dropped = 0
         self.call_thumb(0x1800F018)            # ClockStop
+        self.capturing = True
+        self.in_setup = True
+        self.force_setup_emit = True
         self.call_thumb(0x1800C7B4, rhy_idx)   # LoadRhythm
         self.call_thumb(0x1800D2D0)
         self.call_thumb(0x1800D090, 0x33B0)
@@ -435,7 +458,7 @@ class CtkCapturer:
         self.mu.mem_write(0x341A, b"\x01" if chord_sched else b"\x00")
         if 0 in chord_sched:
             self.set_chord(*chord_sched[0])
-        self.capturing = True
+        self.in_setup = False
         self.base_tick = 0
         self.diag = [0, 0, 0, 0]
         self.call_thumb(0x1800C71E)
@@ -454,11 +477,14 @@ class CtkCapturer:
             meas = struct.unpack("<H", self.mu.mem_read(0x3554, 2))[0]
             if meas != last_meas:
                 last_meas = meas
+                if meas >= 1:
+                    self.force_setup_emit = False
                 if meas in chord_sched:
                     self.set_chord(*chord_sched[meas])
             if meas >= bars:
                 break
         self.capturing = False
+        self.force_setup_emit = False
         self.call_thumb(0x1800F018)            # ClockStop
         mtick = self._musical_tick()
         dt_s = (self.cur_t - t_start) / 250.0
