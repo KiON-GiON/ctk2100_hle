@@ -230,12 +230,12 @@ class StereoReverb:
             return
         self.dsp_active = True
         if mode < 8:
-            self.fb = 0.72 + mode * 0.018
-            self.damp = 0.38
+            self.fb = 0.80 + mode * 0.015
+            self.damp = 0.25
         else:
-            self.fb = 0.80 + (mode - 8) * 0.015
-            self.damp = 0.28
-        self.wet = 1.1 * (level / 48.0)
+            self.fb = 0.87 + (mode - 8) * 0.013
+            self.damp = 0.15
+        self.wet = 0.3 * (level / 32.0)
 
     def process(self, in_l, in_r, out_l, out_r):
         fb, d1, d2, wet = self.fb, 1.0 - self.damp, self.damp, self.wet
@@ -251,7 +251,7 @@ class StereoReverb:
                     c[2] = idx + 1 if idx + 1 < n else 0
                     c[3] = lp
                     y += v
-                y *= 0.25
+                y *= 0.5
                 for a in aps:
                     buf, n, idx = a
                     b = buf[idx]
@@ -262,7 +262,7 @@ class StereoReverb:
                 ch_out[i] += y * wet
 
 class StereoChorus:
-    def __init__(self, lfo_hz=0.65, base_ms=12.0, depth_ms=3.0, wet=0.9):
+    def __init__(self, lfo_hz=0.65, base_ms=12.0, depth_ms=3.0, wet=0.0):
         self.size = 2048
         self.mask = self.size - 1
         self.buf_l = [0.0] * self.size
@@ -302,6 +302,38 @@ class StereoChorus:
             widx = (widx + 1) & mask
         inv = 1.0 / math.hypot(c, s)
         self.widx, self.lfo_c, self.lfo_s = widx, c * inv, s * inv
+
+class OutputEQ:
+    def __init__(self):
+        self.s0 = [[0.0, 0.0], [0.0, 0.0]]
+        self.s1 = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+        self.s2 = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+        self.s3 = [[0.0, 0.0], [0.0, 0.0]]
+
+    def process(self, buf_l, buf_r):
+        for buf, s0, s1, s2, s3 in ((buf_l, self.s0[0], self.s1[0], self.s2[0], self.s3[0]),
+                                    (buf_r, self.s0[1], self.s1[1], self.s2[1], self.s3[1])):
+            x0, y0 = s0
+            x1a, x1b, y1a, y1b = s1
+            x2a, x2b, y2a, y2b = s2
+            x3, y3 = s3
+            for i, x in enumerate(buf):
+                y = 1.00159 * x - 0.97229 * x0 + 0.97391 * y0
+                x0, y0 = x, y
+                x = y
+                y = 0.94476 * x - 1.44092 * x1a + 0.51862 * x1b + 1.44092 * y1a - 0.46344 * y1b
+                x1b, x1a, y1b, y1a = x1a, x, y1a, y
+                x = y
+                y = 0.99060 * x - 1.93365 * x2a + 0.94519 * x2b + 1.93365 * y2a - 0.93582 * y2b
+                x2b, x2a, y2b, y2a = x2a, x, y2a, y
+                x = y
+                y = 1.40607 * x - 0.79474 * x3 + 0.38867 * y3
+                x3, y3 = x, y
+                buf[i] = y
+            s0[0], s0[1] = x0, y0
+            s1[:] = [x1a, x1b, y1a, y1b]
+            s2[:] = [x2a, x2b, y2a, y2b]
+            s3[0], s3[1] = x3, y3
 
 class AhlVoice:
     def __init__(self, idx):
@@ -522,6 +554,7 @@ def render_midi(mid_path, wav_path, rom_path=None):
     master_vol_l = master_vol_r = 1.0
     reverb = StereoReverb()
     chorus = StereoChorus()
+    eq = OutputEQ()
     v_lo = v_hi = e_lo = e_hi = 0
     voices = [AhlVoice(i) for i in range(48)]
     env_fifo = deque()
@@ -588,6 +621,8 @@ def render_midi(mid_path, wav_path, rom_path=None):
         elif addr == 0xFFFFF2C8: vic_raw &= ~value
         elif 0xFFFFF100 <= addr < 0xFFFFF140: vic_vect[(addr - 0xFFFFF100) >> 2] = value
         elif 0xFFFFF200 <= addr < 0xFFFFF240: vic_ctl[(addr - 0xFFFFF200) >> 2] = value
+        elif addr == 0x1FFF0062:
+            reverb.set_dsp(value)
         elif synth_ready:
             if 0x1FFE0000 <= addr < 0x1FFE0300:
                 ch = (addr - 0x1FFE0000) >> 4
@@ -598,8 +633,6 @@ def render_midi(mid_path, wav_path, rom_path=None):
                 master_vol_l = max(0.0, s16(value) / 32767.0)
             elif addr == 0x1FFE044A:
                 master_vol_r = max(0.0, s16(value) / 32767.0)
-            elif addr == 0x1FFF0062:
-                reverb.set_dsp(value)
             elif addr in (0x1FFF0000, 0x1FFF0008): v_lo = value & 0xFFFF
             elif addr in (0x1FFF0002, 0x1FFF000A): v_hi = (value & 0xFFFF) << 16
             elif addr in (0x1FFF0006, 0x1FFF000E):
@@ -672,10 +705,10 @@ def render_midi(mid_path, wav_path, rom_path=None):
                             else:
                                 cut = c & 0x78
                                 res_nib = 7 - (c & 7)
-                                fc = 20000.0 * (2.0 ** ((cut - 120) / 48.0))
+                                fc = 9000.0 * (2.0 ** ((cut - 120) / 36.0))
                                 if res_nib > 0:
                                     g = math.tan(math.pi * min(fc, FS * 0.45) / FS)
-                                    k = 2.0 - res_nib * 0.22
+                                    k = 1.75 - res_nib * 0.20
                                     v.svf_a1 = 1.0 / (1.0 + g * (g + k))
                                     v.svf_a2 = g * v.svf_a1
                                     v.svf_a3 = g * v.svf_a2
@@ -835,7 +868,7 @@ def render_midi(mid_path, wav_path, rom_path=None):
         tick((21, 22, 23))
         if midi_hit[0]:
             break
-    for _ in range(10):
+    for _ in range(300):
         tick((21, 22, 23))
 
     buf, sentinel = 0x1FFEFE00, 0x1FFEFF00
@@ -920,6 +953,7 @@ def render_midi(mid_path, wav_path, rom_path=None):
 
             chorus.process(cho_l, cho_r, out_l, out_r)
             reverb.process(rev_l, rev_r, out_l, out_r)
+            eq.process(out_l, out_r)
 
             tr1 = time.perf_counter()
             t_rev += tr1 - tm1
