@@ -17,7 +17,7 @@ def rate_step_4e4m(rate_byte):
     if rate_byte == 0xFF:
         return 1.0
     pe, pm = rate_byte >> 4, rate_byte & 0xF
-    units_per_hw_sample = (((16 + pm) * (2.0 ** (pe - 1))) if pe > 0 else float(pm)) / 512.0
+    units_per_hw_sample = (((16 + pm) * (2.0 ** (pe - 1))) if pe > 0 else float(pm)) / 256.0
     return (units_per_hw_sample / 32767.0) * (42818.0 / FS)
 
 def load_rom(rom_path=None):
@@ -415,7 +415,8 @@ class AhlVoice:
         for i in range(n):
             if env_moving:
                 diff = env_target - env_cur
-                if abs(diff) <= env_step:
+                e_step = env_step if (diff > 0 or self.env_rate_byte == 0xFF) else (env_step * max(env_cur, 1.0 / 2048.0))
+                if abs(diff) <= e_step:
                     env_cur = env_target
                     env_moving = False
                     if self.env_irq_en:
@@ -424,7 +425,7 @@ class AhlVoice:
                         self.active = False
                         break
                 else:
-                    env_cur += env_step if diff > 0 else -env_step
+                    env_cur += e_step if diff > 0 else -e_step
             if env2_moving:
                 d2 = env2_target - env2_cur
                 if abs(d2) <= env2_step:
@@ -671,10 +672,10 @@ def render_midi(mid_path, wav_path, rom_path=None):
                             else:
                                 cut = c & 0x78
                                 res_nib = 7 - (c & 7)
-                                fc = 20000.0 * (2.0 ** ((cut - 120) / 14.0))
+                                fc = 20000.0 * (2.0 ** ((cut - 120) / 48.0))
                                 if res_nib > 0:
                                     g = math.tan(math.pi * min(fc, FS * 0.45) / FS)
-                                    k = 1.414 / (1.0 + res_nib * 0.45)
+                                    k = 2.0 - res_nib * 0.22
                                     v.svf_a1 = 1.0 / (1.0 + g * (g + k))
                                     v.svf_a2 = g * v.svf_a1
                                     v.svf_a3 = g * v.svf_a2

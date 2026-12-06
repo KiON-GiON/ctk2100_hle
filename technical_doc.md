@@ -123,11 +123,11 @@ Two parallel 16-bit (`strh`) write ports: Bus 0 (`lo=0x00, hi=0x02, ch=0x04, cmd
 
 | Sub | Hardware Function |
 | :--- | :--- |
-| **`ENV0` (`sub=0`)** | Static low-pass filter (`0x18006E18`, no temporal envelope): `bits 30..24 = (cutoff & 0x78) | (7 - (res >> 4))`; `0` = bypass (`cutoff >= 0x7F`), minimum `8` when `cutoff < 0x7F`. |
+| **`ENV0` (`sub=0`)** | Static low-pass filter (`0x18006E18`, no temporal envelope): `bits 30..24 = (cutoff & 0x78) | (7 - (res >> 4))`; `0` = bypass (`cutoff >= 0x7F`), minimum `8` when `cutoff < 0x7F`. Driven solely via `0x1800A3BA` (`0x1800A414` melodic `BASE1`, `0x1800A456` drum `0x1806B584`) using `cutoff = base_cut - depth * (1 - tbl[vel]/128)` (`LUT[0x08]` linear). |
 | **`ENV1` (`sub=1`)** | Cleared to `0` on Key-On (`0x180070B8`). |
 | **`ENV2` (`sub=2`)** | Channel/expression/velocity volume, 15-bit linear (`0..32767`). `target` is `3e4m` (`bits 30..24`), `rate` is `4e4m` (`bits 23..16`), `bit 31` = `RUN`. Driven from quadratic ROM table `0x18022438` (`y = 2i^2`) via `0x1800898E` (`0..0xFFFF`) + `0x1801ADC0` + `0x1800695A`. |
 | **`ENV3` (`sub=3`)** | `pan_l` (`9..0`), `cho_send` (`15..10`), `pan_r` (`25..16`), `rev_send` (`31..26`). Panning uses 14-bit sine/cosine table `0x18029594`. |
-| **`ENV4` (`sub=4`)** | 7-segment ADSR, 15-bit linear (`0..32767`). `target` `3e4m` (`30..24`), `rate` `4e4m` (`23..16`), `bit 31` = `RUN`, **`bit 15` = `IRQ_EN / FIFO_EN`** (set to `0` by `0x180069BA` on fast release/end-of-release to suppress `env_fifo`). |
+| **`ENV4` (`sub=4`)** | 7-segment ADSR, 15-bit linear (`0..32767`). `target` `3e4m` (`30..24`), `rate` `4e4m` (`23..16`), `bit 31` = `RUN`, **`bit 15` = `IRQ_EN / FIFO_EN`** (set to `0` by `0x180069BA` on fast release/end-of-release to suppress `env_fifo`). Attack (`cur < target`) steps linearly; Decay/Release (`cur > target`) decays exponentially (`step * max(cur, 1/2048)`). |
 
 ### 4.4 DSP Control Bus (`0x1FFF0060..64`) & Register File (`0x1FFE0400..044A`)
 
@@ -159,16 +159,17 @@ Confirmed in `0x1800695A` + `0x1801ADC0`: `0x8000` (half of 16-bit full scale) $
 * **`0x1801ADC0` (`lin16 -> log14`) & `0x1801ADE8` (`lin21 -> 10-bit`):** `0x1801ADC0` maps `0..0xFFFF` to `0x0000..0x2FFF`, which `0x1800695A` encodes into `3e4m` (`0..0x7F`, max `31744`).
 
 ### 5.3 `4e4m` Rate Math: `ENV2/ENV4` vs. Pitch `Reg 4` (Crucial Difference!)
-All three rate encoders handle **`pe == 0` (`0x01..0x0F`) as denormal (`pm`)**, and **`0xFF` as instant jump**, while `pe >= 1` uses `(16 + pm) * 2^(pe - 1)`. However, firmware scaling proves **`ENV2`/`ENV4` advance 2× faster per hardware sample than `Reg 4` pitch**:
+All three rate encoders handle **`pe == 0` (`0x01..0x0F`) as denormal (`pm`)**, and **`0xFF` as instant jump**, while `pe >= 1` uses `(16 + pm) * 2^(pe - 1)`. However, firmware scaling proves **`ENV2`/`ENV4` advance 4× faster per hardware sample than `Reg 4` pitch**:
 
-1. **`ENV2` / `ENV4` (`0x18006920` Up / `0x18007AE6` Down, divisor `/ 512.0`):**
-   * `0x18006920` (Attack UP) maps 10-bit input `r0` with `e_out = e_in + 1`; `0x18007AE6` (Decay/Release DOWN) uses `e_out = e_in + 2` (2× faster than UP for identical input).
-   * In `0x18008A4A` (40 ms round-robin `ENV2` smoothing ramp), `r0 = (Δ_16 * 29) >> 8` goes through `0x1801ADE8` and `0x18006920`, yielding `(16 + pm) * 2^(pe - 1) = (Δ_15 * 29) / 256`.
-   * Dividing by **`512.0`** @ `42818 Hz` yields `256 * 512 / (29 * 42818) = 105.5 ms` (~105–120 ms design target; dividing by `1024.0` was 2× too slow at `211 ms` and caused sluggish attacks on `PC 88` New Age Pad, `PC 96` Rain, and `PC 49` Slow Strings).
+1. **`ENV2` / `ENV4` (`0x18006920` Up / `0x18007AE6` Down, divisor `/ 256.0`):**
+   * `0x1801ADE8` encodes linear rates into 10-bit `4e6m`. `0x18006920` (`rate_up_4e4m`) encodes `input / 2` (`e_out = e_in + 1`), whereas `0x18007AE6` (`rate_down_4e4m`) encodes `input * 1` (`e_out = e_in + 2`, 2× faster).
+   * `0x18006C1A` (`ENV2`) **only** calls `0x18006920` in both directions because `ENV2` is symmetric linear; in `0x18008A4A` (48 ms round-robin `ENV2` smoother), `r0 = (Δ_16 * 29) >> 8 = (Δ_15 * 29) / 128` passes through `0x1801ADE8` and `0x18006920` (`/ 2`), yielding `(16 + pm) * 2^(pe - 1) = (Δ_15 * 29) / 256`.
+   * Dividing by **`256.0`** @ `42818 Hz` yields `256 * 256 / (29 * 42818) = 52.8 ms` (matching the 48 ms `IRQ 21` round-robin period and verified on `PC 48` Strings attack, `PC 4` Rhodes decay, `PC 88`, `PC 96`, and `PC 49`):
    ```
    val = ((16 + pm) * (2.0 ** (pe - 1))) if pe > 0 else float(pm)
-   env_step = ((val / 512.0) / 32767.0) * (42818.0 / FS)
+   env_step = ((val / 256.0) / 32767.0) * (42818.0 / FS)
    ```
+   * `0x18006D56` (`ENV4`) calls `0x18006920` (`r0 / 2`) when `prev_target < new_target` (linear Attack) and `0x18007AE6` (`r0 * 1`) when `prev_target >= new_target` (exponential Decay/Release in silicon: `e_step = env_step * max(env_cur, 1.0 / 2048.0)` down to `-66 dB` = smallest nonzero `3e4m` before closing cleanly to `0`).
 
 2. **Pitch `Reg 4` (`0x1800B48A`, divisor `/ 1024.0`):**
    * `0x1800B48A` encodes `(16 + pm) * 2^(pe - 1) = r0` without the `/ 2` shift of `0x18006920`.
@@ -191,7 +192,7 @@ All three rate encoders handle **`pe == 0` (`0x01..0x0F`) as denormal (`pm`)**, 
 ### 5.6 7-Segment `ENV4` ADSR & LFO Engine
 * **7-Segment ADSR (`0x1801B3B8..0x1801C20C`, `BASE1 + 0xB8`, stride `0x1C`):**
   * `seg 0`: Initial `ENV4 cur` written directly via `0x18006E00` (`0x1801B9D4`/`BA5E`), not ramped from `0`.
-  * `seg 1..4`: Attack/Decay stages (`0x1801B610` with velocity rate scaling `0x1800A368`, `CC64` half-pedaling, and `CC66` sostenuto; `0x1801B540`/`B5B6`).
+  * `seg 1..4`: Attack (`seg 1`, `0x1801B9D4`/`BA5E`, scaled by `ftr[0xD]` via `0x1800A368`, e.g. `LUT[0x23]` `[64..127]` on `PC 48/49` Strings) and Decay stages (`seg 2..4`, `0x1801B610` with `CC64` half-pedaling/`CC66` sostenuto and `0x1801B540`/`B5B6`, key-follow scaled by `ftr[0xC]`, e.g. `LUT[0x41]`).
   * `seg 5..6`: 2-stage Release (`0x1801B436`/`B492`), plus fast release `0x1801B908` (`0x18028408`/`28508`) and drum choke `0x1801C1F6` (`rate 0x397`).
   * ROM `rate == 0` substitutes `0x03FF` (`4e4m = 0xFF` instant jump); voices with `seg 5 == 0 and seg 6 == 0` (`0x1801B4EC`) terminate immediately after `seg 4`.
 * **Dual LFO (`0x1800A1BE..0x1800A684`):** Stepped every `48 ms` inside `IRQ 21` (`0x1800A5A4` phase step via `0x18022638`, `0x1800A5F0` delay & fade-in, `0x1800A64A` waveform interp). Modulates `ENV2` (Tremolo `0x1800A49C`) and pitch (Vibrato `0x1800A50C` + `0x18022738`), scaled by `CC1` (`0x1800AF80`).
@@ -207,7 +208,7 @@ All three rate encoders handle **`pe == 0` (`0x01..0x0F`) as denormal (`pm`)**, 
 * `0x18022438`: Quadratic volume curve (`y = 2i^2`).
 * `0x18022538` / `0x18022838`: LFO tables.
 * `0x18028308`: Pitch envelope time table (ms).
-* `0x18029408`: Key-pan / key-scaling curve pointer table (`tbl[0]` L-to-R, `tbl[1]` R-to-L, `tbl[2]` flat `0x80`).
+* `0x18029408`: Key-pan / velocity / key-scaling LUT pointer table (`tbl[0]` L-to-R, `tbl[1]` R-to-L, `tbl[2]` flat `0x80`, `tbl[0x08]` linear `0..127` cutoff velocity curve, `tbl[0x23]` `64..127`, `tbl[0x41]` `96..160`).
 * `0x18029594`: 14-bit stereo pan sine/cosine table.
 * `0x18029794`: `MAP_EXTRA` (dual-layer / `mode == 1` tone overrides, e.g., Casio `001 STEREO GRAND PIANO`).
 * `0x1803130C`: `MELODIC_MAP` (400 entries, stride `0x40`; **`GM PC 0..127` starts at index `219`**). Note: GM single-layer pianos (`PC 0, 1, 2, 4, 5`) are mono-centered (`pan=0x40`, `key_pan=tbl[2]`) and rely on `CC91`/`CC93` for stereo width, whereas 24-polyphony tones (`PC 3`, `PC 18`, `PC 88`, and Casio `MSB > 0` presets like `MAP[15]` `001 STEREO GRAND PIANO`) use dual layers.
@@ -239,6 +240,6 @@ All three rate encoders handle **`pe == 0` (`0x01..0x0F`) as denormal (`pm`)**, 
 
 1. **ASIC Sample Interpolation (Unverifiable from External ROM):** Sample interpolation happens in hardwired silicon inside the `uPD800468P-012` audio block. The HLE currently uses linear interpolation (`s0 + (s1 - s0) * frac`); whether real hardware uses linear or multi-point interpolation cannot be determined from `ctk2100.ic2` alone.
 2. **DSP Engine (`0x1FFF0060..64`, `0x1FFE0400..47E`):** The ROM-side DSP driver (`0x18000A8C..0x18000E94`), `0x1FFE0400..044A` coefficient layout (4-stage speaker EQ `0x18072CBC`, 20 static DSP coeffs, master vol), and all 11 reverb presets (`0x18020D90`) are decoded, and firmware confirms **CTK-2100 has no hardware Chorus** (`0x18000D6A`/`0D6C` are `bx lr` stubs; `StereoChorus` acts as a soft-synth stereo width fallback when `ENV3` `cho_send > 0`). Raw USB-MIDI SysEx forwarding (`CIN 4/5/6/7` in `parse_mid()`), Master Volume (`0x1FFE0448/044A`), and dynamic `StereoReverb` control from `0x1FFF0062` (across the `0x18000B56` crossfader) are now implemented. However, the internal delay/allpass topology inside the `uPD800468P-012` silicon for reverb `mode` `0x0..0xE` (and `0x1FFF0064` `bit 2`) is hardware-defined and approximated empirically by `StereoReverb`, and the 4-stage speaker compensation EQ (`0x1FFE0400..041E`) is intentionally omitted to preserve flat line-out output.
-3. **`ENV0` Filter Calibration:** While register packing (`0x18006E18`) is 100% verified, the exact cutoff frequency curve (`fc = 20000 * 2^((cut - 120) / 14)`) and SVF damping `Q` mapping (`k = 1.414 / (1 + res_nib * 0.45)`) are empirical approximations pending hardware audio comparison.
+3. **`ENV0` Filter Calibration:** The firmware side (`0x1800A414` melodic / `0x1800A456` drum -> `0x1800A3BA` -> `0x18006E18`) is 100% verified and routinely outputs low `cut` values (`48..64`) on soft Strings and `res = 64` (`res_nib = 4`) on standard Drums and Rhodes. Because the filter runs inside `uPD800468P-012` silicon, the HLE uses a gentler empirical curve calibrated against hardware demos (`fc = 20000 * 2^((cut - 120) / 48.0)` and `k = 2.0 - res_nib * 0.22`, keeping `res_nib = 4` nearly flat at `Q ≈ 0.89`).
 4. **Internal Demos, Rhythm Patterns & Auto-Accompaniment:** Resolved for Song Bank & Rhythms. All 110 `CMLF` Song Bank tunes (`0x181B54D5..0x181F8672`) and 150 `ELMT` Rhythms (`0x18175898..`)—including `Normal/Variation/Fill/Intro/Ending` sections and `0x0000636C` auto-accompaniment chords—are captured cleanly to SMF Type-1 `.mid` files via `ctk2100_dump_midi.py` (hooking `0x180065B8` at `96 PPQN` via `0x00003550`). Note: `ctk2100_midi_player.py` maps all events to USB cable 1 (`ch 0..15`), so any future multi-port `port 0` + `port 1` channel-number collision would require 2-cable support; additionally, internal DSP reverb preset changes (`0xF0 7F ...`) are not emitted through `0x180065B8` (though `CC 91` send levels are). Also note `Timer 2` (`0x2A003524`) dynamic tempo scaling for internal sequencer playback (already supported in `ctk2100_dump_midi.py`).
 5. **Real-Time Performance:** Pure-Python per-sample DSP (`StereoReverb`, `StereoChorus`, 48-voice loop) currently runs offline; moving the audio render loop to C/Cython/NumPy would allow live low-latency MIDI playback.
