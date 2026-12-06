@@ -705,7 +705,7 @@ def render_midi(mid_path, wav_path, rom_path=None):
                             else:
                                 cut = c & 0x78
                                 res_nib = 7 - (c & 7)
-                                fc = 9000.0 * (2.0 ** ((cut - 120) / 36.0))
+                                fc = 20000.0 * (2.0 ** ((cut - 120) / 24.0))
                                 if res_nib > 0:
                                     g = math.tan(math.pi * min(fc, FS * 0.45) / FS)
                                     k = 1.75 - res_nib * 0.20
