@@ -18,7 +18,7 @@ def rate_step_4e4m(rate_byte):
         return 1.0
     pe, pm = rate_byte >> 4, rate_byte & 0xF
     units_per_hw_sample = (((16 + pm) * (2.0 ** (pe - 1))) if pe > 0 else float(pm)) / 256.0
-    return (units_per_hw_sample / 32767.0) * (42818.0 / FS)
+    return (units_per_hw_sample / 32767.0) * (42819.0 / FS)
 
 def load_rom(rom_path=None):
     def _read_rom_file(path):
@@ -422,10 +422,10 @@ class AhlVoice:
                 p_step = float("inf")
             else:
                 pe, pm = self.pitch_rate >> 4, self.pitch_rate & 0xF
-                p_step = ((((16 + pm) * (2.0 ** (pe - 1))) if pe > 0 else float(pm)) / 1024.0) * (42818.0 / FS)
+                p_step = ((((16 + pm) * (2.0 ** (pe - 1))) if pe > 0 else float(pm)) / 1024.0) * (42819.0 / FS)
         else:
             p_step = 0.0
-            step = (42818.0 / FS) * (2.0 ** ((self.pitch_reg - 0x10000) / 6144.0))
+            step = (42819.0 / FS) * (2.0 ** ((self.pitch_reg - 0x10000) / 6144.0))
         n_atk = len(self.atk_pcm)
         n_loop = len(self.loop_pcm)
 
@@ -476,7 +476,7 @@ class AhlVoice:
                 else:
                     pitch_cur += p_step if dp > 0 else -p_step
                     self.pitch_reg = int(round(pitch_cur))
-                step = (42818.0 / FS) * (2.0 ** ((pitch_cur - 0x10000) / 6144.0))
+                step = (42819.0 / FS) * (2.0 ** ((pitch_cur - 0x10000) / 6144.0))
 
             idx = int(phase)
             frac = phase - idx

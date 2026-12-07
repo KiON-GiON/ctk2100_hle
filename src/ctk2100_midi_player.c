@@ -843,7 +843,7 @@ static inline double rate_step_4e4m(uint8_t rate_byte) {
     int pe = rate_byte >> 4;
     int pm = rate_byte & 0xFu;
     double units = (pe > 0) ? ((double)(16 + pm) * ldexp(1.0, pe - 1)) : (double)pm;
-    return ((units / 256.0) / 32767.0) * (42818.0 / (double)FS);
+    return ((units / 256.0) / 32767.0) * (42819.0 / (double)FS);
 }
 
 static void voice_render(SynthState *s, AhlVoice *v, int n,
@@ -862,10 +862,10 @@ static void voice_render(SynthState *s, AhlVoice *v, int n,
             int pe = v->pitch_rate >> 4;
             int pm = v->pitch_rate & 0xFu;
             double units = (pe > 0) ? ((double)(16 + pm) * ldexp(1.0, pe - 1)) : (double)pm;
-            p_step = (units / 1024.0) * (42818.0 / (double)FS);
+            p_step = (units / 1024.0) * (42819.0 / (double)FS);
         }
     } else {
-        step = (42818.0 / (double)FS) * exp2(((double)v->pitch_reg - 65536.0) / 6144.0);
+        step = (42819.0 / (double)FS) * exp2(((double)v->pitch_reg - 65536.0) / 6144.0);
     }
 
     const int n_atk = v->n_atk, n_loop = v->n_loop;
@@ -925,7 +925,7 @@ static void voice_render(SynthState *s, AhlVoice *v, int n,
                 pitch_cur += (dp > 0.0) ? p_step : -p_step;
                 v->pitch_reg = (uint32_t)llround(pitch_cur);
             }
-            step = (42818.0 / (double)FS) * exp2((pitch_cur - 65536.0) / 6144.0);
+            step = (42819.0 / (double)FS) * exp2((pitch_cur - 65536.0) / 6144.0);
         }
 
         int idx = (int)phase;
