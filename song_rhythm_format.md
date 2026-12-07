@@ -66,7 +66,9 @@ Skipped by `adds r0, #0x3A` in `0x1800F462`, `0x1800F522`, and `0x1800F540`:
 ### 4.1 Sequencer Execution & `Timer 2` (`0x2A003524`)
 * `IRQ 23` ISR (`0x18001A1A`) increments `[0x0000009C]` monotonically; `0x18002E9C..0x18002EAE` polls the delta via `0x18001B06` and runs `0x180047B6 -> 0x1801457C`.
 * **Dynamic Hardware Tempo (`0x180034C6`):** Although `0x18001A2E` initializes `Timer 2` reload to `0x37C0 = 14272` (`384 Hz`) at boot, the sequencer dynamically reprograms `0x2A003524` (reload) and `0x2A003528` (control) from the `512 * 42819 / 4 = 5,480,832 Hz` timer clock:
+```math
   $$\text{IRQ23\_Hz} = \frac{5{,}480{,}832}{\text{reload}_{24}} = \frac{\text{BPM} \times 96}{60}$$
+  ```
   Verified examples: `28545` $\rightarrow$ `192.00 Hz` (`120 BPM`), `32937` $\rightarrow$ `166.40 Hz` (`104 BPM` for `Twinkle`).
 * **Musical Clock (`0x00003550`, stepped by `0x1800EF00`):**
   `ticks_per_beat` (`+0x06`) = `384 >> denom_pow2` (`0x1800EFC8`, `0x1800C34A`), so `ticks_per_meas` (`+0x02`) and `tick_in_meas` (`+0x00`) **always run at exact `96 PPQN` (quarter-note resolution)** regardless of time signature (`4/4` = `384`/bar, `3/4` = `288`/bar, `6/8` = `288`/bar).
