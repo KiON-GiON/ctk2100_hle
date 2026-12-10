@@ -32,11 +32,11 @@ This project implements a High-Level Emulation (HLE) soft-synth for the **Casio 
   * `0x000043DA + mch * 0xE`: Per-MIDI-channel scaled Pitch Bend & RPN Fine/Coarse Tune.
   * `0x0000459C + mch * 0x20`: Per-MIDI-channel Sostenuto (`CC66`) held-key bitmask (`+0x10`).
   * `0x000062EC + mch * 4`: Pointer to current `0x1802EE18` tone table entry per MIDI channel.
-  * `0x00000384..0x000003A4`: Dirty-register / FIFO-lock bitmasks (`0x038C` = oscillator regs, `0x0394`/`0x039C` = `ENV2`/`ENV4`, `0x03A4` = `env_fifo` lock checked at `0x18007848`).
+  * `0x00000384..0x000003A4`: Wave-sync & dirty-register / FIFO-lock bitmasks (`0x0384` = `0x034C + 0x38` `wave_fifo` completion bitmap cleared in `0x18006A80`, set in `0x1800779A`, polled by `0x180069A2` to release suspended `ENV4` stage `0x0B`; `0x038C` = oscillator regs, `0x0394`/`0x039C` = `ENV2`/`ENV4`, `0x03A4` = `env_fifo` lock checked at `0x18007848`).
   * `0x00001CA0 + ch * 0x1C`: Oscillator shadow registers (48 voices).
   * `0x000021E0 + ch * 0x10`: DPCM loop shadow parameters (mirrored to `0x1FFE0000`).
   * `0x000024E0 + ch * 0x14`: `ENV0..ENV4` shadow words (5 x 32-bit per voice).
-  * `0x00004A2C + ch * 0x3C`: RTOS voice state (`+0x02` note, `+0x03` transposed note, `+0x06` vel, `+0x07` MIDI ch `0..31`, `+0x0F` ADSR profile/layer, `+0x12` mode `0/1/2`, `+0x18` `MAP` patch ID, `+0x1A` `tone_id`, `+0x1C` `wave_id`).
+  * `0x00004A2C + ch * 0x3C`: RTOS voice state (`+0x02` note, `+0x03` transposed note, `+0x06` vel, `+0x07` MIDI ch `0..31`, `+0x0F` ADSR profile/layer, `+0x10` `wave_sync_stage` `0..3` from `BASE1 + 0xB0`, `+0x12` mode `0/1/2`, `+0x18` `MAP` patch ID, `+0x1A` `BASE1`/drum index, `+0x1C` `BASE2` `wave_id`, `+0x20` base pitch, `+0x26/+0x28/+0x2A/+0x2C` post-`wave_fifo` loop pitch glide state).
   * `0x0000556C + ch * 0x30`: Voice ADSR/Pitch/LFO state (`+0x03` ADSR stage, `+0x24/+0x2D` pitch envelope state).
   * `0x00005E6C + mch * 0x24`: Per-MIDI-channel state (`CC7`, `CC10`, `CC11`, `CC64`, `CC91`, `CC93`, etc.).
 * **Audio / DSP RAM:**
@@ -97,8 +97,8 @@ Two parallel 16-bit (`strh`) write ports: Bus 0 (`lo=0x00, hi=0x02, ch=0x04, cmd
 | **Reg 0** | `val >> 8` | Absolute ROM address of loop start. |
 | **Reg 1** | `val >> 8` (end), `val & 0xFF` (gain) | Absolute ROM end address + `wave_gain = (val & 0xFF) / 32.0`. |
 | **Reg 2** | `val >> 8` | Attack start ROM address (arms voice for batch Key-On). |
-| **Reg 3** | `cmd & 0xCFFF`: `0x4003`, `0x4043`, `0x4053`, `0x4063` | • `bits 16..0`: Logarithmic pitch (`0x10000` = unity, `6144` units/octave = `512`/semitone).<br>• `bit 23` (`0x00800000`): Continuous pitch ramp enable toward `Reg 4` (`0x4043` updates bits `23..22` only; `0x1800748A` writes `Reg 4` *before* `0x1800750E` writes `0x4043`, so `pitch_rate == 0xFF` instant jumps must resolve during `render()`, not immediately inside `on_write`).<br>• `bit 22` (`0x00400000`): `PITCH_IRQ_EN` / `pitch_fifo` enable (cleared by `0x1800B564` on ramps `> 48 ms`, set by `0x1800B572`/`B57E` on `<= 48 ms`; gates `pitch_fifo` emission when the pitch ramp completes).<br>• `0x4063`: Key-On (`0x20000` single voice, `0x40000` all armed voices).<br>• `0x4053` or (`0x4003` with `val == 0`): Voice stop. |
-| **Reg 4** | `16..0` target, `23..20` fmt, `31..24` rate | Pitch ramp target (`16..0`), format (`0/1` = DPCM `fmt=6` verified at `0x18007288..72C6`, `3/5` = PCM16 `fmt=2`), and `4e4m` pitch rate (`31..24`). |
+| **Reg 3** | `cmd & 0xCFFF`: `0x4003`, `0x4043`, `0x4053`, `0x4063` | • `bits 16..0`: Logarithmic pitch (`0x10000` = unity, `6144` units/octave = `512`/semitone).<br>• `bit 23` (`0x00800000`): Continuous pitch ramp enable toward `Reg 4` (`0x4043` updates bits `23..22` only; `0x1800748A` writes `Reg 4` *before* `0x1800750E` writes `0x4043`, so `pitch_rate == 0xFF` instant jumps must resolve during `render()`, not immediately inside `on_write`).<br>• `bit 22` (`0x00400000`): `PITCH_IRQ_EN` / `pitch_fifo` enable (cleared by `0x1800B564` on ramps `> 48 ms`, set by `0x1800B572`/`B57E` on `<= 48 ms`; gates `pitch_fifo` emission when the pitch ramp completes).<br>• `0x4063`: Key-On (`0x20000` single voice, `0x40000` all armed voices).<br>• `0x4053`: `wave_fifo` ack/stop (only emitted by `0x1800778E`; stops one-shot waves with `n_loop == 0`, while looping waves stay active).<br>• `0x4003` with `val == 0`: Voice reset/stop. |
+| **Reg 4** | `16..0` target, `23..20` fmt, `31..24` rate | Pitch ramp target (`16..0`), `0x18006A66` flags (`19..17`, from `([BASE2 + slot*8 + 0x12] >> 3) & 7`), format (`23..20`: `0/1` = DPCM `fmt=6` verified at `0x18007288..72C6`, `3/5` = PCM16 `fmt=2`), and `4e4m` pitch rate (`31..24`). |
 | **Reg 5 / 6** | `val & 7` / `s16(val >> 8)` | Initial DPCM `init_exp` (written only for `fmt in (0, 1)`) and `init_val`. |
 
 * **Channel `0x30` (`48`) Global Control:** In addition to voice channels `0..47`, `0x1800762C` addresses pseudo-channel `ch = 0x30` for global audio/DSP block control (`0x18007516` writes `cmd = 0x4003, val = 0`; `0x18007B4E` writes `cmd = 0x4063, val = 0` or `0x20000`; `0x18007B30` reads `cmd = 0x00F3`). Voice handlers must check `ch < 48` so `ch = 0x30` does not affect voices.
@@ -109,9 +109,9 @@ Two parallel 16-bit (`strh`) write ports: Bus 0 (`lo=0x00, hi=0x02, ch=0x04, cmd
 * **User Sampling Relocation (`0x18006ED8..7086`):** Only `start_addr` in `0x073320..0x073323` (`MSB 63` `T=400..413`) triggers relocation: `0x73320..0x73322` (`T=401..403`) map to the 3 preloaded ROM slots in `0x1F8AB2..0x1FE6B2`, and `0x73323` (`T=400, 404..413`) maps to User Wave RAM (`0x1FFE8400..0x1FFEDFFF`, 24-bit bus `0x0FE8400..0x0FEDFFD`), all with `fmt=6, init_exp=2, wave_gain=4.0` and `loop_addr = end_addr - 7` (from `0x18006FE0` -> `0x1800706A`). Normal ROM waves (`> 0x73323`) skip `0x18006FE0` (`0x18006EE6`) and use `end_addr` verbatim.
 
 ### 4.2 FIFOs & Voice End Signaling
-* `0x1FFF0022`: `bit 10` (`0x0400`) = `wave_fifo` pending (`0x1FFF0028` returns `0x8000 | ch`, triggering `0x53` stop and `0x1800AB94` at `0x1800776E`); `bit 11` (`0x0800`) = `pitch_fifo` pending (`0x1FFF002A` returns `0x8000 | ch`, gated by `Reg 3` `bit 22`, triggering `0x1800ABAC` at `0x180077C8`).
+* `0x1FFF0022`: `bit 10` (`0x0400`) = `wave_fifo` pending (`0x1FFF0028` returns `0x8000 | ch`, firing once per Key-On when `phase` first reaches `end_addr` even on looping waves; `0x1800776E` writes `0x4053` without clearing SRAM `[0x1CA0 + 0x0C]` `bits 18..17`, sets `[0x00000384]` bit `ch`, and queues `0x1800AB94 -> 0x1800AB4C`, resuming `ENV4` `stg = 0x0B` via `0x1801B8FA` and triggering loop pitch retune via `0x1800B13C`); `bit 11` (`0x0800`) = `pitch_fifo` pending (`0x1FFF002A` returns `0x8000 | ch`, gated by `Reg 3` `bit 22`, triggering `0x1800ABAC` at `0x180077C8`).
 * `0x1FFF0046` (`env_fifo`): Read directly at `0x180077F4`, returns `0x8000 | (ch << 3) | 1`.
-* **Per-channel FIFO clearing:** When stopping or re-triggering a voice (`0x4063`, `0x4053`, `0x4003 val=0`), stale entries for `ch` must be purged from all three FIFOs (`clear_ch_fifos`) to prevent voice-stealing / ADSR state desynchronization.
+* **Per-channel FIFO clearing:** When resetting or re-triggering a voice (`0x4063`, `0x4003 val=0`), stale entries for `ch` must be purged from all three FIFOs (`clear_ch_fifos`) to prevent voice-stealing / ADSR state desynchronization. On `0x4053` (`0x1800778E`), only remove stale `wave_fifo` entries for `ch` (and stop the voice only if `n_loop == 0`): never call `clear_ch_fifos`, because `0x1800772E` drains `wave_fifo` (`0x1800776E`) *before* `pitch_fifo` (`0x180077C8`) and `env_fifo` (`0x180077F4`) in the same pass, so wiping all FIFOs on `0x4053` would discard simultaneous pitch/ADSR events and freeze the voice's envelope.
 
 ### 4.3 Envelope Bus (`0x1FFF0040..0x1FFF0044`)
 32-bit value written via `0x1FFF0040` (lo), `0x1FFF0042` (hi), `0x1FFF0044` (`cmd`):
@@ -183,7 +183,7 @@ All three rate encoders handle **`pe == 0` (`0x01..0x0F`) as denormal (`pm`)**, 
 ### 5.4 Pitch Envelopes & Key-Off Slide (`0x1800B20E`, `0x1800B408`, `0x1800B4BA`, `0x18028308`)
 * `BASE1 + 0x04..0x0F` holds 3 `(u16 target, u16 rate)` pitch segments centered at `0x2000` (`(val - 0x2000) << 2` in `6144`/octave units).
 * Segment 1 (`+0x08/+0x0A`) runs at Key-On; Segment 2 (`+0x0C/+0x0E`) triggers on Key-Off (`0x1800939E`), e.g., upward +1 octave slide in `GM PC=84` (*Charang*, `T482/483`) and Casio SFX tones (`T558..562`).
-* `0x1800A2B0` (`IRQ 21` @ `250 Hz`) invokes `0x1800A262` $\rightarrow$ `0x1800B4BA` across 4 groups of 12 voices every `12` ticks (`48 ms` per voice). Both `0x1800B20E` (pitch env) and `0x1800B13C` (portamento/bend) divide `time_ms` by `0x30` (`48 ms`, rounded via `+0x18`). For segments `> 48 ms`, `0x1800B564` disables `Reg 3` `bit 22` and sets `Reg 4` to `(delta * 510) >> 10` (`48 ms` ramp); for `<= 48 ms`, `0x1800B572`/`B57E` enables `bit 22` and uses `(delta * 1000 * 1024) / (time_ms * 42819)`.
+* Both `0x1800B20E` (pitch env) and `0x1800B13C` (post-`wave_fifo` loop pitch glide/retune from `BASE2 + 0x02/+0x04`, called solely at `0x1800AB7C`, e.g., `-3` on `PC 5` `wid=231` and `+0x600` = +1 octave on `BASE2[237]`) divide `time_ms` by `0x30` (`48 ms`, rounded via `+0x18`).
 
 ### 5.5 DPCM (`fmt=6`) and PCM16 (`fmt=2`) Decoding
 * **Wave Bank Start:** `0x18073320`.
@@ -196,6 +196,7 @@ All three rate encoders handle **`pe == 0` (`0x01..0x0F`) as denormal (`pm`)**, 
   * `seg 5..6`: 2-stage Release (`0x1801B436`/`B492`), plus fast release `0x1801B908` (`0x18028408`/`28508`) and drum choke `0x1801C1F6` (`rate 0x397`).
   * ROM `rate == 0` substitutes `0x03FF` (`4e4m = 0xFF` instant jump); voices with `seg 5 == 0 and seg 6 == 0` (`0x1801B4EC`) terminate immediately after `seg 4`.
 * **Dual LFO (`0x1800A1BE..0x1800A684`):** Stepped every `48 ms` inside `IRQ 21` (`0x1800A5A4` phase step via `0x18022638`, `0x1800A5F0` delay & fade-in, `0x1800A64A` waveform interp). Modulates `ENV2` (Tremolo `0x1800A49C`) and pitch (Vibrato `0x1800A50C` + `0x18022738`), scaled by `CC1` (`0x1800AF80`).
+* **Wave-Sync Hold (`stg = 0x0B`, `0x1801B3B8` / `0x1801B8FA`):** `0x1800AEAE` copies the low nibble of `BASE1 + 0xB0 + prof*2` into `[0x4A2C + 0x10]` (`54/580` entries nonzero, including `GM PC 2, 5, 6, 14, 34, 41/42 lyr 1, 46, 108, 113..127`). When `1 <= [0x4A2C + 0x10] <= 3` and `stg` reaches that value (e.g., `stg = 1` peak on `PC 5`), `0x1801B3B8` checks `0x180069A2(ch)` (`[0x00000384]`); while `0`, it freezes `ENV4` in `stg = 0x0B` (`11`) until `wave_fifo` sets `0x00000384` and `0x1800AB42 -> 0x1801B8FA` restores the stage to start `seg 2..4` decay (or Key-Off `0x180093F4` transitions to `seg 5` Release).
 
 ---
 
@@ -214,10 +215,10 @@ All three rate encoders handle **`pe == 0` (`0x01..0x0F`) as denormal (`pm`)**, 
 * `0x1803130C`: `MELODIC_MAP` (400 entries, stride `0x40`; **`GM PC 0..127` starts at index `219`**). Note: GM single-layer pianos (`PC 0, 1, 2, 4, 5`) are mono-centered (`pan=0x40`, `key_pan=tbl[2]`) and rely on `CC91`/`CC93` for stereo width, whereas 24-polyphony tones (`PC 3`, `PC 18`, `PC 88`, and Casio `MSB > 0` presets like `MAP[15]` `001 STEREO GRAND PIANO`) use dual layers.
   * `GM PC=81` (*Saw Lead*, `MELODIC_MAP[300]`): dual-layer `BASE1[476]` (`+4` semitones $\rightarrow 0$ in `51 ms`, level `0x47`) + `BASE1[477]` (`-4` semitones $\rightarrow 0$ in `51 ms`, level `0x7F`, dominant upward pitch slide).
 * `0x1803770C`: `MAP_DRUM`.
-* `0x1803FBB4`: `BASE1` (580 tones, stride `0x134`).
+* `0x1803FBB4`: `BASE1` (580 tones, stride `0x134`): `+0x10..+0xAF` (`16 × 10`-byte key-split regions: `u16 wid`, `u16 flags`, `u8 key_lo`, `u8 key_hi`, ...), `+0xB0..+0xB7` (`4 × u16`, low nibble = `wave_sync_stage`), `+0xB8..+0x127` (`4 × 0x1C`-byte 7-segment ADSR profiles), `+0x12C/+0x12D` key-follow indices.
 * `0x1806B584`: Drum table (140 entries, stride `0x38`).
-* `0x1806D424`: `BASE2` wave headers (270 entries, stride `0x4C`).
-* `0x1807244C`: `BASE3` (stride `8`).
+* `0x1806D424`: `BASE2` wave headers (270 entries, stride `0x4C`): `+0x00` `s16` initial pitch offset (`0x1800B5D2`), `+0x02/+0x04` `s16` post-`wave_fifo` loop pitch target/time (`0x1800B13C`), `+0x0C..+0x2B` attack/init slots (`+0x0C` `start` delta, `+0x10` `init_val`, `+0x12` `init_exp` + `Reg 4` `19..17`), `+0x2C..+0x43` loop/end slots (`+0x2C >> 8` `loop` delta, `+0x30` `end` delta, `+0x34` `loop_val`, `+0x36` `loop_exp`), `+0x44` root/rate, `+0x46` `(u16 >> 7) & 0xF` format, `+0x48` `wave_gain`.
+* `0x1807244C`: `BASE3` (stride `8`): `+0x00` `u32` base wave offset added to `[0x034C]` (`0x073320`) + `BASE2` deltas (`0x1800ABE2` / `0x1800ACA0`).
 * `0x181F8AB2..0x181FE6B2`: Initial `0x5C00`-byte User Wave RAM block copied to `0x1FFE8400` in `0x180079BA`.
 * `0x180223D8`: SysEx pattern table (`13`-byte stride, `0x18007C2E`).
 * `0x18022638` / `0x18022738` / `0x18022938`: LFO phase increment, vibrato curve, and tuning tables.

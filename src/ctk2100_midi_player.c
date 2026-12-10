@@ -653,6 +653,7 @@ typedef struct {
     int n_loop;
     double phase;
     double pitch_cur;
+    bool wave_irq_sent;
     uint32_t pitch_target;
     uint8_t pitch_rate;
     uint32_t pitch_flags;
@@ -777,6 +778,7 @@ static void voice_key_on(AhlVoice *v, const uint8_t *rom, WaveCache *wc) {
     v->svf_ic1 = 0.0;
     v->svf_ic2 = 0.0;
     v->phase = 0.0;
+    v->wave_irq_sent = false;
     v->pitch_cur = (double)v->pitch_reg;
     v->pitch_moving = ((v->pitch_flags & 0x00800000u) != 0u && v->pitch_reg != v->pitch_target);
     v->active = true;
@@ -817,6 +819,7 @@ static void voice_render(SynthState *s, AhlVoice *v, int n,
     const double env2_step = v->env2_moving ? rate_step_4e4m(v->env2_rate) : 0.0;
 
     double phase = v->phase;
+    bool wave_irq_sent = v->wave_irq_sent;
     double env_cur = v->env_cur, env_target = v->env_target;
     bool env_moving = v->env_moving;
     double env2_cur = v->env2_cur, env2_target = v->env2_target;
@@ -908,11 +911,20 @@ static void voice_render(SynthState *s, AhlVoice *v, int n,
             rev_r[i] += pr * rev_send;
         }
         phase += step;
-        if (n_loop && phase >= (double)(n_atk + n_loop)) phase -= (double)n_loop;
+        if (n_loop > 0 && phase >= (double)(n_atk + n_loop)) {
+            if (!wave_irq_sent) {
+                wave_irq_sent = true;
+                fifo_push(&s->wave_fifo, v->idx);
+            }
+            while (phase >= (double)(n_atk + n_loop)) {
+                phase -= (double)n_loop;
+            }
+        }
     }
 
     v->phase = phase;
     v->env_cur = env_cur;
+    v->wave_irq_sent = wave_irq_sent;
     v->env_moving = env_moving;
     v->env2_cur = env2_cur;
     v->env2_moving = env2_moving;
@@ -1027,11 +1039,19 @@ static void player_1fff_write(void *user, uint32_t off, unsigned size, uint64_t 
                         v->pitch_flags = (v->pitch_flags & ~0x00C00000u) | (val & 0x00C00000u);
                         v->pitch_moving = (v->active && (v->pitch_flags & 0x00800000u) &&
                                            (uint32_t)llround(v->pitch_cur) != v->pitch_target);
-                    } else if (cmd == 0x4053u || (cmd == 0x4003u && val == 0u)) {
-                        clear_ch_fifos(s, ch);
+                    } else if (cmd == 0x4053u) {
+                        fifo_remove(&s->wave_fifo, (int)ch);
+                        if (v->n_loop == 0) {
+                            v->active = false;
+                            v->armed = false;
+                            v->pitch_moving = false;
+                        }
+                    } else if (cmd == 0x4003u && val == 0u) {
+                        clear_ch_fifos(s, (int)ch);
                         v->active = false;
                         v->armed = false;
                         v->pitch_moving = false;
+                        v->wave_irq_sent = false;
                     } else {
                         v->pitch_reg = val & 0x1FFFFu;
                         v->pitch_cur = (double)v->pitch_reg;

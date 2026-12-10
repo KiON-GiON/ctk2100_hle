@@ -322,6 +322,7 @@ class AhlVoice:
         self.atk_pcm = []
         self.loop_pcm = []
         self.phase = 0.0
+        self.wave_irq_sent = False
         self.pitch_cur = float(0x10000)
         self.pitch_target = 0x10000
         self.pitch_rate = 0xFF
@@ -364,6 +365,7 @@ class AhlVoice:
         self.lp_y = 0.0
         self.svf_ic1 = self.svf_ic2 = 0.0
         self.phase = 0.0
+        self.wave_irq_sent = False
         self.pitch_cur = float(self.pitch_reg)
         self.pitch_moving = bool((self.pitch_flags & 0x00800000) and self.pitch_reg != self.pitch_target)
         self.active = True
@@ -391,6 +393,7 @@ class AhlVoice:
 
         atk_pcm, loop_pcm = self.atk_pcm, self.loop_pcm
         phase = self.phase
+        wave_irq_sent = self.wave_irq_sent
         env_cur, env_target, env_moving = self.env_cur, self.env_target, self.env_moving
         env2_cur, env2_target, env2_moving = self.env2_cur, self.env2_target, self.env2_moving
         lp_y, lp_alpha = self.lp_y, self.lp_alpha
@@ -468,9 +471,14 @@ class AhlVoice:
                 rev_r[i] += pr * rev_send
             phase += step
             if phase >= n_atk + n_loop and n_loop:
-                phase -= n_loop
+                if not wave_irq_sent:
+                    wave_irq_sent = True
+                    wave_fifo.append(self.idx)
+                while phase >= n_atk + n_loop:
+                    phase -= n_loop
 
         self.phase = phase
+        self.wave_irq_sent = wave_irq_sent
         self.env_cur, self.env_moving = env_cur, env_moving
         self.env2_cur, self.env2_moving = env2_cur, env2_moving
         self.lp_y = lp_y
@@ -618,11 +626,25 @@ def render_midi(mid_path, wav_path, rom_path=None):
                             elif cmd == 0x4043:
                                 v.pitch_flags = (v.pitch_flags & ~0x00C00000) | (val & 0x00C00000)
                                 v.pitch_moving = bool(v.active and (v.pitch_flags & 0x00800000) and round(v.pitch_cur) != v.pitch_target)
-                            elif cmd == 0x4053 or (cmd == 0x4003 and val == 0):
+                            elif cmd == 0x4053:
+                                while ch in wave_fifo:
+                                    wave_fifo.remove(ch)
+                                if not v.loop_pcm:
+                                    v.active = False
+                                    v.armed = False
+                                    v.pitch_moving = False
+                                while ch in wave_fifo:
+                                    wave_fifo.remove(ch)
+                                if not v.loop_pcm:
+                                    v.active = False
+                                    v.armed = False
+                                    v.pitch_moving = False
+                            elif cmd == 0x4003 and val == 0:
                                 clear_ch_fifos(ch)
                                 v.active = False
                                 v.armed = False
                                 v.pitch_moving = False
+                                v.wave_irq_sent = False
                             else:
                                 v.pitch_reg = val & 0x1FFFF
                                 v.pitch_cur = float(v.pitch_reg)
