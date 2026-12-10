@@ -593,61 +593,6 @@ static void reverb_process(StereoReverb *r, int n_samp, const double *in_l, cons
 }
 
 typedef struct {
-    double buf_l[2048];
-    double buf_r[2048];
-    int widx;
-    double base, depth, wet;
-    double dc, ds, lfo_c, lfo_s;
-} StereoChorus;
-
-static void chorus_init(StereoChorus *c) {
-    memset(c, 0, sizeof(*c));
-    c->base = 12.0 * 0.001 * (double)FS;
-    c->depth = 3.0 * 0.001 * (double)FS;
-    c->wet = 0.0;
-    double w = 2.0 * CTK_PI * 0.65 / (double)FS;
-    c->dc = cos(w);
-    c->ds = sin(w);
-    c->lfo_c = 1.0;
-    c->lfo_s = 0.0;
-}
-
-static void chorus_process(StereoChorus *ch, int n_samp, const double *in_l, const double *in_r,
-                           double *out_l, double *out_r) {
-    if (ch->wet == 0.0) return;
-    int widx = ch->widx;
-    double c = ch->lfo_c, s = ch->lfo_s;
-    const double dc = ch->dc, ds = ch->ds, base = ch->base, depth = ch->depth, wet = ch->wet;
-    const int mask = 2047;
-    for (int i = 0; i < n_samp; i++) {
-        ch->buf_l[widx] = in_l[i];
-        ch->buf_r[widx] = in_r[i];
-        double nc = c * dc - s * ds;
-        s = s * dc + c * ds;
-        c = nc;
-        double dl = base + depth * s;
-        double dr = base - depth * s;
-        double pl = (double)widx - dl;
-        int il = (int)floor(pl);
-        double fl = pl - (double)il;
-        int i0 = il & mask;
-        double yl = ch->buf_l[i0] + (ch->buf_l[(i0 + 1) & mask] - ch->buf_l[i0]) * fl;
-        double pr = (double)widx - dr;
-        int ir = (int)floor(pr);
-        double fr = pr - (double)ir;
-        int j0 = ir & mask;
-        double yr = ch->buf_r[j0] + (ch->buf_r[(j0 + 1) & mask] - ch->buf_r[j0]) * fr;
-        out_l[i] += yl * wet;
-        out_r[i] += yr * wet;
-        widx = (widx + 1) & mask;
-    }
-    double inv = 1.0 / hypot(c, s);
-    ch->widx = widx;
-    ch->lfo_c = c * inv;
-    ch->lfo_s = s * inv;
-}
-
-typedef struct {
     double s0[2][2];
     double s1[2][4];
     double s2[2][4];
@@ -692,7 +637,7 @@ typedef struct {
     uint8_t init_exp, loop_exp;
     int16_t init_val, loop_val;
     uint32_t pitch_reg;
-    double pan_l, pan_r, rev_send, cho_send;
+    double pan_l, pan_r, rev_send;
     double env_cur, env_target;
     uint8_t env_rate_byte;
     bool env_moving, env_irq_en;
@@ -721,7 +666,6 @@ typedef struct SynthState {
     bool synth_ready;
     double master_vol_l, master_vol_r;
     StereoReverb reverb;
-    StereoChorus chorus;
     OutputEQ eq;
     uint32_t v_lo, v_hi, e_lo, e_hi;
     AhlVoice voices[48];
@@ -847,8 +791,7 @@ static inline double rate_step_4e4m(uint8_t rate_byte) {
 }
 
 static void voice_render(SynthState *s, AhlVoice *v, int n,
-                         double *out_l, double *out_r, double *rev_l, double *rev_r,
-                         double *cho_l, double *cho_r) {
+                         double *out_l, double *out_r, double *rev_l, double *rev_r) {
     if (!v->active || (v->n_atk == 0 && v->n_loop == 0)) return;
 
     bool pitch_moving = v->pitch_moving;
@@ -886,7 +829,6 @@ static void voice_render(SynthState *s, AhlVoice *v, int n,
     const double pan_l = v->pan_l * v->wave_gain;
     const double pan_r = v->pan_r * v->wave_gain;
     const double rev_send = v->rev_send;
-    const double cho_send = v->cho_send;
 
     for (int i = 0; i < n; i++) {
         if (env_moving) {
@@ -964,10 +906,6 @@ static void voice_render(SynthState *s, AhlVoice *v, int n,
         if (rev_send > 0.0) {
             rev_l[i] += pl * rev_send;
             rev_r[i] += pr * rev_send;
-        }
-        if (cho_send > 0.0) {
-            cho_l[i] += pl * cho_send;
-            cho_r[i] += pr * cho_send;
         }
         phase += step;
         if (n_loop && phase >= (double)(n_atk + n_loop)) phase -= (double)n_loop;
@@ -1178,7 +1116,6 @@ static void player_1fff_write(void *user, uint32_t off, unsigned size, uint64_t 
                     }
                 } else if (sub == 3u) {
                     v->pan_l = (double)(val & 0x3FFu) / 1023.0;
-                    v->cho_send = (double)((val >> 10) & 0x3Fu) / 63.0;
                     v->pan_r = (double)((val >> 16) & 0x3FFu) / 1023.0;
                     v->rev_send = (double)((val >> 26) & 0x3Fu) / 63.0;
                 } else if (sub == 4u) {
@@ -1350,7 +1287,6 @@ int main(int argc, char **argv) {
     synth.master_vol_l = 1.0;
     synth.master_vol_r = 1.0;
     reverb_init(&synth.reverb);
-    chorus_init(&synth.chorus);
     for (int i = 0; i < 48; i++) voice_init(&synth.voices[i], i);
 
     CtkEmuConfig cfg = {0};
@@ -1380,7 +1316,6 @@ int main(int argc, char **argv) {
 
     double out_l[MAX_CHUNK_SAMP], out_r[MAX_CHUNK_SAMP];
     double rev_l[MAX_CHUNK_SAMP], rev_r[MAX_CHUNK_SAMP];
-    double cho_l[MAX_CHUNK_SAMP], cho_r[MAX_CHUNK_SAMP];
     uint8_t pcm_buf[MAX_CHUNK_SAMP * 4];
 
     int peak_val = 0;
@@ -1412,17 +1347,14 @@ int main(int argc, char **argv) {
         memset(out_r, 0, (size_t)n_samp * sizeof(double));
         memset(rev_l, 0, (size_t)n_samp * sizeof(double));
         memset(rev_r, 0, (size_t)n_samp * sizeof(double));
-        memset(cho_l, 0, (size_t)n_samp * sizeof(double));
-        memset(cho_r, 0, (size_t)n_samp * sizeof(double));
 
         for (int i = 0; i < 48; i++) {
             if (synth.voices[i].active) {
-                voice_render(&synth, &synth.voices[i], n_samp, out_l, out_r, rev_l, rev_r, cho_l, cho_r);
+                voice_render(&synth, &synth.voices[i], n_samp, out_l, out_r, rev_l, rev_r);
             }
         }
         double tm1 = ctk_now_sec();
         t_mix += tm1 - te1;
-        chorus_process(&synth.chorus, n_samp, cho_l, cho_r, out_l, out_r);
         reverb_process(&synth.reverb, n_samp, rev_l, rev_r, out_l, out_r);
         if (use_eq) eq_process(&synth.eq, n_samp, out_l, out_r);
 

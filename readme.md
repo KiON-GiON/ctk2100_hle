@@ -1,6 +1,6 @@
 # Casio CTK-2100 HLE MIDI Renderer & Dumper
 
-A High-Level Emulation (HLE) synthesizer, offline MIDI-to-WAV renderer, and internal Song/Rhythm MIDI dumper for the **Casio CTK-2100** keyboard. It executes the original 2 MB **ARM7TDMI** firmware inside **Unicorn Engine**, emulates the proprietary **AHL** synthesizer hardware (48 voices, PCM16/DPCM decoding, ADSR & pitch envelopes, resonant TPT SVF filter, stereo chorus, stereo reverb, and output speaker EQ), and captures the built-in Song Bank (`CMLF`) and Rhythm Bank (`ELMT`) directly into standard `.mid` files.
+A High-Level Emulation (HLE) synthesizer, offline MIDI-to-WAV renderer, and internal Song/Rhythm MIDI dumper for the **Casio CTK-2100** keyboard. It executes the original 2 MB **ARM7TDMI** firmware inside **Unicorn Engine**, emulates the proprietary **AHL** synthesizer hardware (48 voices, PCM16/DPCM decoding, ADSR & pitch envelopes, resonant TPT SVF filter, stereo reverb, and output speaker EQ), and captures the built-in Song Bank (`CMLF`) and Rhythm Bank (`ELMT`) directly into standard `.mid` files.
 
 The project provides two implementations sharing the same emulation architecture:
 * **Native C11 executables (`src/`):** High-performance port (`~16–21×` real-time rendering) linking directly against `libunicorn` using `uc_mmio_map`, zero-overhead JIT execution (`count=0`), and native C audio DSP. Ideal for end-user binary releases without requiring Python.

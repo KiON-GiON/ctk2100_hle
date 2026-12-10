@@ -261,48 +261,6 @@ class StereoReverb:
                     a[2] = idx + 1 if idx + 1 < n else 0
                 ch_out[i] += y * wet
 
-class StereoChorus:
-    def __init__(self, lfo_hz=0.65, base_ms=12.0, depth_ms=3.0, wet=0.0):
-        self.size = 2048
-        self.mask = self.size - 1
-        self.buf_l = [0.0] * self.size
-        self.buf_r = [0.0] * self.size
-        self.widx = 0
-        self.base = base_ms * 0.001 * FS
-        self.depth = depth_ms * 0.001 * FS
-        self.wet = wet
-        w = 2.0 * math.pi * lfo_hz / FS
-        self.dc, self.ds = math.cos(w), math.sin(w)
-        self.lfo_c, self.lfo_s = 1.0, 0.0
-
-    def process(self, in_l, in_r, out_l, out_r):
-        buf_l, buf_r, mask = self.buf_l, self.buf_r, self.mask
-        widx, base, depth, wet = self.widx, self.base, self.depth, self.wet
-        dc, ds, c, s = self.dc, self.ds, self.lfo_c, self.lfo_s
-        for i in range(len(in_l)):
-            buf_l[widx] = in_l[i]
-            buf_r[widx] = in_r[i]
-            nc = c * dc - s * ds
-            s = s * dc + c * ds
-            c = nc
-            dl = base + depth * s
-            dr = base - depth * s
-            pl = widx - dl
-            il = int(math.floor(pl))
-            fl = pl - il
-            i0 = il & mask
-            yl = buf_l[i0] + (buf_l[(i0 + 1) & mask] - buf_l[i0]) * fl
-            pr = widx - dr
-            ir = int(math.floor(pr))
-            fr = pr - ir
-            j0 = ir & mask
-            yr = buf_r[j0] + (buf_r[(j0 + 1) & mask] - buf_r[j0]) * fr
-            out_l[i] += yl * wet
-            out_r[i] += yr * wet
-            widx = (widx + 1) & mask
-        inv = 1.0 / math.hypot(c, s)
-        self.widx, self.lfo_c, self.lfo_s = widx, c * inv, s * inv
-
 class OutputEQ:
     def __init__(self):
         self.s0 = [[0.0, 0.0], [0.0, 0.0]]
@@ -349,7 +307,6 @@ class AhlVoice:
         self.pitch_reg = 0x10000
         self.pan_l = self.pan_r = 0.707
         self.rev_send = 0.0
-        self.cho_send = 0.0
         self.env_cur = self.env_target = 0.0
         self.env_rate_byte = 0xFF
         self.env_moving = False
@@ -411,7 +368,7 @@ class AhlVoice:
         self.pitch_moving = bool((self.pitch_flags & 0x00800000) and self.pitch_reg != self.pitch_target)
         self.active = True
 
-    def render(self, n, out_l, out_r, rev_l, rev_r, cho_l, cho_r, env_fifo, pitch_fifo, wave_fifo):
+    def render(self, n, out_l, out_r, rev_l, rev_r, env_fifo, pitch_fifo, wave_fifo):
         if not self.active or (not self.atk_pcm and not self.loop_pcm):
             return
         pitch_moving = self.pitch_moving
@@ -442,7 +399,6 @@ class AhlVoice:
             a1, a2, a3 = self.svf_a1, self.svf_a2, self.svf_a3
             ic1, ic2 = self.svf_ic1, self.svf_ic2
         pan_l, pan_r, rev_send = self.pan_l * self.wave_gain, self.pan_r * self.wave_gain, self.rev_send
-        cho_send = self.cho_send
 
         for i in range(n):
             if env_moving:
@@ -510,9 +466,6 @@ class AhlVoice:
             if rev_send > 0.0:
                 rev_l[i] += pl * rev_send
                 rev_r[i] += pr * rev_send
-            if cho_send > 0.0:
-                cho_l[i] += pl * cho_send
-                cho_r[i] += pr * cho_send
             phase += step
             if phase >= n_atk + n_loop and n_loop:
                 phase -= n_loop
@@ -553,7 +506,6 @@ def render_midi(mid_path, wav_path, rom_path=None):
     synth_ready = False
     master_vol_l = master_vol_r = 1.0
     reverb = StereoReverb()
-    chorus = StereoChorus()
     eq = OutputEQ()
     v_lo = v_hi = e_lo = e_hi = 0
     voices = [AhlVoice(i) for i in range(48)]
@@ -736,7 +688,6 @@ def render_midi(mid_path, wav_path, rom_path=None):
                                 v.env2_moving = False
                         elif sub == 3:
                             v.pan_l = (val & 0x3FF) / 1023.0
-                            v.cho_send = ((val >> 10) & 0x3F) / 63.0
                             v.pan_r = ((val >> 16) & 0x3FF) / 1023.0
                             v.rev_send = ((val >> 26) & 0x3F) / 63.0
                         elif sub == 4:
@@ -943,15 +894,12 @@ def render_midi(mid_path, wav_path, rom_path=None):
             out_r = [0.0] * n_samp
             rev_l = [0.0] * n_samp
             rev_r = [0.0] * n_samp
-            cho_l = [0.0] * n_samp
-            cho_r = [0.0] * n_samp
             for v in voices:
                 if v.active:
-                    v.render(n_samp, out_l, out_r, rev_l, rev_r, cho_l, cho_r, env_fifo, pitch_fifo, wave_fifo)
+                    v.render(n_samp, out_l, out_r, rev_l, rev_r, env_fifo, pitch_fifo, wave_fifo)
             tm1 = time.perf_counter()
             t_mix += tm1 - te1
 
-            chorus.process(cho_l, cho_r, out_l, out_r)
             reverb.process(rev_l, rev_r, out_l, out_r)
             eq.process(out_l, out_r)
 
