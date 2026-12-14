@@ -213,7 +213,6 @@ All three rate encoders handle **`pe == 0` (`0x01..0x0F`) as denormal (`pm`)**, 
 * `0x18029594`: 14-bit stereo pan sine/cosine table.
 * `0x18029794`: `MAP_EXTRA` (dual-layer / `mode == 1` tone overrides, e.g., Casio `001 STEREO GRAND PIANO`).
 * `0x1803130C`: `MELODIC_MAP` (400 entries, stride `0x40`; **`GM PC 0..127` starts at index `219`**).
-  * `GM PC=81` (*Saw Lead*, `MELODIC_MAP[300]`): dual-layer `BASE1[476]` (`+4` semitones $\rightarrow 0$ in `51 ms`, level `0x47`) + `BASE1[477]` (`-4` semitones $\rightarrow 0$ in `51 ms`, level `0x7F`, dominant upward pitch slide).
 * `0x1803770C`: `MAP_DRUM`.
 * `0x1803FBB4`: `BASE1` (580 tones, stride `0x134`): `+0x10..+0xAF` (`16 × 10`-byte key-split regions: `u16 wid`, `u16 flags`, `u8 key_lo`, `u8 key_hi`, ...), `+0xB0..+0xB7` (`4 × u16`, low nibble = `wave_sync_stage`), `+0xB8..+0x127` (`4 × 0x1C`-byte 7-segment ADSR profiles), `+0x12C/+0x12D` key-follow indices.
 * `0x1806B584`: Drum table (140 entries, stride `0x38`).
