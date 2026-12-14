@@ -123,7 +123,7 @@ Two parallel 16-bit (`strh`) write ports: Bus 0 (`lo=0x00, hi=0x02, ch=0x04, cmd
 
 | Sub | Hardware Function |
 | :--- | :--- |
-| **`ENV0` (`sub=0`)** | Static low-pass filter (`0x18006E18`, no temporal envelope): `bits 30..24 = (cutoff & 0x78) | (7 - (res >> 4))`; `0` = bypass (`cutoff >= 0x7F`), minimum `8` when `cutoff < 0x7F`. Driven solely via `0x1800A3BA` (`0x1800A414` melodic `BASE1`, `0x1800A456` drum `0x1806B584`) using `cutoff = base_cut - depth * (1 - tbl[vel]/128)` (`LUT[0x08]` linear). |
+| **`ENV0` (`sub=0`)** | Static low-pass filter (`0x18006E18`, no temporal envelope): `bits 30..24 = (cutoff & 0x78) \| (7 - (res >> 4))`; `0` = bypass (`cutoff >= 0x7F`), minimum `8` when `cutoff < 0x7F`. Driven solely via `0x1800A3BA` (`0x1800A414` melodic `BASE1`, `0x1800A456` drum `0x1806B584`) using `cutoff = base_cut - depth * (1 - tbl[vel]/128)` (`LUT[0x08]` linear). |
 | **`ENV1` (`sub=1`)** | Cleared to `0` on Key-On (`0x180070B8`). |
 | **`ENV2` (`sub=2`)** | Channel/expression/velocity volume, 15-bit linear (`0..32767`). `target` is `3e4m` (`bits 30..24`), `rate` is `4e4m` (`bits 23..16`), `bit 31` = `RUN`. Driven from quadratic ROM table `0x18022438` (`y = 2i^2`) via `0x1800898E` (`0..0xFFFF`) + `0x1801ADC0` + `0x1800695A`. |
 | **`ENV3` (`sub=3`)** | `pan_l` (`9..0`), `cho_send` (`15..10`), `pan_r` (`25..16`), `rev_send` (`31..26`). Panning uses 14-bit sine/cosine table `0x18029594`. |
