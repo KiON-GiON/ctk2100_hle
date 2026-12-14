@@ -212,7 +212,7 @@ All three rate encoders handle **`pe == 0` (`0x01..0x0F`) as denormal (`pm`)**, 
 * `0x18029408`: Key-pan / velocity / key-scaling LUT pointer table (`tbl[0]` L-to-R, `tbl[1]` R-to-L, `tbl[2]` flat `0x80`, `tbl[0x08]` linear `0..127` cutoff velocity curve, `tbl[0x23]` `64..127`, `tbl[0x41]` `96..160`).
 * `0x18029594`: 14-bit stereo pan sine/cosine table.
 * `0x18029794`: `MAP_EXTRA` (dual-layer / `mode == 1` tone overrides, e.g., Casio `001 STEREO GRAND PIANO`).
-* `0x1803130C`: `MELODIC_MAP` (400 entries, stride `0x40`; **`GM PC 0..127` starts at index `219`**). Note: GM single-layer pianos (`PC 0, 1, 2, 4, 5`) are mono-centered (`pan=0x40`, `key_pan=tbl[2]`) and rely on `CC91`/`CC93` for stereo width, whereas 24-polyphony tones (`PC 3`, `PC 18`, `PC 88`, and Casio `MSB > 0` presets like `MAP[15]` `001 STEREO GRAND PIANO`) use dual layers.
+* `0x1803130C`: `MELODIC_MAP` (400 entries, stride `0x40`; **`GM PC 0..127` starts at index `219`**).
   * `GM PC=81` (*Saw Lead*, `MELODIC_MAP[300]`): dual-layer `BASE1[476]` (`+4` semitones $\rightarrow 0$ in `51 ms`, level `0x47`) + `BASE1[477]` (`-4` semitones $\rightarrow 0$ in `51 ms`, level `0x7F`, dominant upward pitch slide).
 * `0x1803770C`: `MAP_DRUM`.
 * `0x1803FBB4`: `BASE1` (580 tones, stride `0x134`): `+0x10..+0xAF` (`16 × 10`-byte key-split regions: `u16 wid`, `u16 flags`, `u8 key_lo`, `u8 key_hi`, ...), `+0xB0..+0xB7` (`4 × u16`, low nibble = `wave_sync_stage`), `+0xB8..+0x127` (`4 × 0x1C`-byte 7-segment ADSR profiles), `+0x12C/+0x12D` key-follow indices.
