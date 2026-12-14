@@ -92,7 +92,7 @@ Two parallel 16-bit (`strh`) write ports: Bus 0 (`lo=0x00, hi=0x02, ch=0x04, cmd
 
 > **Important (`0x1800086E`):** Single-register writes set `0x4000` in `cmd` (`0x40xx`), while batched writes (`count >= 2`) set `0x70xx` on Bus 0 and `0x50xx` on Bus 1. Consumers must mask `cmd & 0xCFFF` to strip the `0x3000` bus-pairing bits.
 
-| Reg (`cmd & 7`) | Write Payload (`val = (hi << 16) | lo`) | Hardware Meaning |
+| Reg (`cmd & 7`) | Write Payload (`val = (hi << 16) \| lo`) | Hardware Meaning |
 | :--- | :--- | :--- |
 | **Reg 0** | `val >> 8` | Absolute ROM address of loop start. |
 | **Reg 1** | `val >> 8` (end), `val & 0xFF` (gain) | Absolute ROM end address + `wave_gain = (val & 0xFF) / 32.0`. |
