@@ -148,7 +148,7 @@ Two parallel 16-bit (`strh`) write ports: Bus 0 (`lo=0x00, hi=0x02, ch=0x04, cmd
 ## 5. Verified Empirical Data: Envelopes, Pitch Rates & Wave Formats
 
 ### 5.1 Hardware Sample Rate (`F_HW`)
-Hardcoded directly in ROM at `0x1800B576`/`0x1800B586` as **`0x0000A743` = `42819 Hz`** (and corroborated by `BASE2` pitch offsets `w=23` @ `16004 Hz` $\rightarrow$ `42972 Hz`, `w=118` @ `32008 Hz` $\rightarrow$ `43113 Hz`). The emulator uses `42818.0` / `42819.0` resampled to `FS = 44100 Hz`.
+Hardcoded directly in ROM at `0x1800B576`/`0x1800B586` as **`0x0000A743` = `42819 Hz`** (and corroborated by `BASE2` pitch offsets `w=23` @ `16004 Hz` $\rightarrow$ `42972 Hz`, `w=118` @ `32008 Hz` $\rightarrow$ `43113 Hz`). The emulator uses `42819.0` resampled to `FS = 44100 Hz`.
 
 ### 5.2 `3e4m` Level Encoding (`ENV2` & `ENV4` Target)
 7-bit target `lvl` (`e = lvl >> 4`, `m = lvl & 0xF`):
@@ -167,7 +167,7 @@ All three rate encoders handle **`pe == 0` (`0x01..0x0F`) as denormal (`pm`)**, 
    * Dividing by **`256.0`** @ `42818 Hz` yields `256 * 256 / (29 * 42818) = 52.8 ms` (matching the 48 ms `IRQ 21` round-robin period and verified on `PC 48` Strings attack, `PC 4` Rhodes decay, `PC 88`, `PC 96`, and `PC 49`):
    ```
    val = ((16 + pm) * (2.0 ** (pe - 1))) if pe > 0 else float(pm)
-   env_step = ((val / 256.0) / 32767.0) * (42818.0 / FS)
+   env_step = ((val / 256.0) / 32767.0) * (42819.0 / FS)
    ```
    * `0x18006D56` (`ENV4`) calls `0x18006920` (`r0 / 2`) when `prev_target < new_target` (linear Attack) and `0x18007AE6` (`r0 * 1`) when `prev_target >= new_target` (exponential Decay/Release in silicon: `e_step = env_step * max(env_cur, 1.0 / 2048.0)` down to `-66 dB` = smallest nonzero `3e4m` before closing cleanly to `0`).
 
@@ -176,7 +176,7 @@ All three rate encoders handle **`pe == 0` (`0x01..0x0F`) as denormal (`pm`)**, 
    * `0x1800B58A..B594` explicitly computes `r0 = (Δ * 1000 * 1024) / (time_ms * 42819)` (and `(510 * Δ) / 1024` for the 48 ms `0x30` step), proving `Reg 4` divides by **`1024.0`**:
    ```
    val = ((16 + pm) * (2.0 ** (pe - 1))) if pe > 0 else float(pm)
-   p_step = (val / 1024.0) * (42818.0 / FS)
+   p_step = (val / 1024.0) * (42819.0 / FS)
    ```
 * **Anti-Zero Clamps:** Both `0x18006920` (Attack UP) and `0x18007AE6` (Decay/Release DOWN) force `pm = 1` whenever `(out & 0xF) == 0` (`0x00` is never emitted). Similarly, `0x1800B59A..B5AA` clamps pitch `4e4m` to `>= 0x01` and increments `0 < rate < 0xFF` by `+1`.
 
