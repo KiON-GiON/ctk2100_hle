@@ -524,9 +524,9 @@ def render_midi(mid_path, wav_path, rom_path=None):
 
 
     def get_cur_vect():
-        pending = vic_raw & vic_en & ~vic_sel
-        if (pending >> 21) & 1:
+        if (vic_raw >> 21) & 1:
             return 0x18000174
+        pending = vic_raw & vic_en & ~vic_sel
         for s in range(16):
             if (vic_ctl[s] & 0x20) and ((pending >> (vic_ctl[s] & 0x1F)) & 1):
                 return vic_vect[s]
@@ -799,7 +799,7 @@ def render_midi(mid_path, wav_path, rom_path=None):
         wait_irq_safe()
         vic_raw |= (1 << bit)
         cpsr_cur = mu.reg_read(UC_ARM_REG_CPSR)
-        if (cpsr_cur & 0x80) == 0 and (vic_raw & vic_en & ~vic_sel) != 0 and get_cur_vect() != 0:
+        if (cpsr_cur & 0x80) == 0 and get_cur_vect() != 0:
             saved_bus = (v_lo, v_hi, e_lo, e_hi,
                          mu.mem_read(0x1FFF0004, 2), mu.mem_read(0x1FFF000C, 2))
             ret_pc = mu.reg_read(UC_ARM_REG_PC)

@@ -383,8 +383,8 @@ uint8_t *ctk_load_rom(const char *rom_path, const char *argv0) {
 /* --- VIC & MMIO Callbacks --- */
 
 static uint32_t get_cur_vect(const CtkEmu *e) {
+    if ((e->vic_raw >> 21) & 1u) return 0x18000174u;
     uint32_t pending = e->vic_raw & e->vic_en & ~e->vic_sel;
-    if ((pending >> 21) & 1u) return 0x18000174u;
     for (int s = 0; s < 16; s++) {
         if ((e->vic_ctl[s] & 0x20u) && ((pending >> (e->vic_ctl[s] & 0x1Fu)) & 1u)) {
             return e->vic_vect[s];
@@ -588,7 +588,7 @@ void ctk_emu_trigger_irq(CtkEmu *e, int bit) {
     e->vic_raw |= (1u << bit);
     uint32_t cpsr = 0;
     uc_reg_read(e->uc, UC_ARM_REG_CPSR, &cpsr);
-    if ((cpsr & 0x80u) == 0 && (e->vic_raw & e->vic_en & ~e->vic_sel) != 0 && get_cur_vect(e) != 0) {
+    if ((cpsr & 0x80u) == 0 && get_cur_vect(e) != 0) {
         if (bit == 23 && e->count_irq23_diag) e->diag_irq23_ran++;
         uint8_t bus_save[32];
         if (e->cfg.on_irq_save) e->cfg.on_irq_save(e->cfg.user, bus_save);
