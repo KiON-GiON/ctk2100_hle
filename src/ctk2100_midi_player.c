@@ -79,6 +79,7 @@ static int cmp_raw_ev(const void *pa, const void *pb) {
     const RawMidEv *a = (const RawMidEv *)pa;
     const RawMidEv *b = (const RawMidEv *)pb;
     if (a->m_tick != b->m_tick) return (a->m_tick < b->m_tick) ? -1 : 1;
+    if (a->kind != b->kind) return (a->kind > b->kind) ? -1 : 1;
     return (a->seq < b->seq) ? -1 : (a->seq > b->seq ? 1 : 0);
 }
 
@@ -481,7 +482,7 @@ static void fifo_remove(IntFifo *q, int ch) {
         if (v != ch) tmp[kept++] = v;
     }
     q->head = 0;
-    q->tail = kept;
+    q->tail = kept & 255;
     q->count = kept;
     if (kept > 0) memcpy(q->data, tmp, (size_t)kept * sizeof(int));
 }
@@ -501,7 +502,6 @@ typedef struct {
 
 typedef struct {
     double fb, damp, wet;
-    bool dsp_active;
     CombFilter combs[2][4];
     AllpassFilter aps[2][2];
 } StereoReverb;
@@ -511,8 +511,7 @@ static void reverb_init(StereoReverb *r) {
     static const int ap_lens[2] = { 556, 441 };
     r->fb = 0.84;
     r->damp = 0.30;
-    r->wet = 1.1;
-    r->dsp_active = false;
+    r->wet = 0.0;
     for (int ch = 0; ch < 2; ch++) {
         int off = ch ? 23 : 0;
         for (int i = 0; i < 4; i++) {
@@ -542,10 +541,9 @@ static void reverb_set_dsp(StereoReverb *r, uint32_t reg62) {
     uint32_t mode = (reg62 >> 8) & 0xFu;
     uint32_t level = reg62 & 0xFFu;
     if (level == 0u) {
-        if (r->dsp_active) r->wet = 0.0;
+        r->wet = 0.0;
         return;
     }
-    r->dsp_active = true;
     if (mode < 8u) {
         r->fb = 0.80 + (double)mode * 0.015;
         r->damp = 0.25;
@@ -755,8 +753,7 @@ static void voice_key_on(AhlVoice *v, const uint8_t *rom, WaveCache *wc) {
                 n_loop = k;
             }
         }
-        if (lop && n_loop <= 128 &&
-            ((v->loop_val == 0 && v->loop_exp == 0) || v->fmt == 2u || (lv == 0 && le == 0))) {
+        if (lop && n_loop <= 128 && (v->fmt == 2u || (lv == 0 && le == 0u))) {
             double max_a = 0.0;
             for (int i = 0; i < n_loop; i++) {
                 double a = fabs((double)lop[i]);
@@ -1026,7 +1023,7 @@ static void player_1fff_write(void *user, uint32_t off, unsigned size, uint64_t 
                             clear_ch_fifos(s, ch);
                             voice_key_on(v, s->rom, &s->wave_cache);
                             v->armed = false;
-                        } else if (val & 0x00040000u) {
+                        } if (val & 0x00040000u) {
                             for (int i = 0; i < 48; i++) {
                                 if (s->voices[i].armed) {
                                     clear_ch_fifos(s, i);
@@ -1038,7 +1035,7 @@ static void player_1fff_write(void *user, uint32_t off, unsigned size, uint64_t 
                     } else if (cmd == 0x4043u) {
                         v->pitch_flags = (v->pitch_flags & ~0x00C00000u) | (val & 0x00C00000u);
                         v->pitch_moving = (v->active && (v->pitch_flags & 0x00800000u) &&
-                                           (uint32_t)llround(v->pitch_cur) != v->pitch_target);
+                                           v->pitch_cur != (double)v->pitch_target);
                     } else if (cmd == 0x4053u) {
                         fifo_remove(&s->wave_fifo, (int)ch);
                         if (v->n_loop == 0) {
@@ -1052,6 +1049,7 @@ static void player_1fff_write(void *user, uint32_t off, unsigned size, uint64_t 
                         v->armed = false;
                         v->pitch_moving = false;
                         v->wave_irq_sent = false;
+                        v->env_moving = false;
                     } else {
                         v->pitch_reg = val & 0x1FFFFu;
                         v->pitch_cur = (double)v->pitch_reg;

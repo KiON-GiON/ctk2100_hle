@@ -178,7 +178,7 @@ def parse_mid(path):
                 seq += 1
         pos = end_pos
 
-    raw_events.sort(key=lambda x: (x[0], x[1]))
+    raw_events.sort(key=lambda x: (x[0], 0 if x[2] == 1 else 1, x[1]))
     events = {}
     cur_m = 0
     cur_sec = 0.0
@@ -209,7 +209,7 @@ def decode_fmt6(rom, pos_start, pos_end, v, e):
     return out, v, e
 
 class StereoReverb:
-    def __init__(self, feedback=0.84, damp=0.30, wet=1.1):
+    def __init__(self, feedback=0.84, damp=0.30, wet=0.0):
         self.fb, self.damp, self.wet = feedback, damp, wet
         self.dsp_active = False
         self.combs = [
@@ -225,10 +225,8 @@ class StereoReverb:
         mode = (reg62 >> 8) & 0xF
         level = reg62 & 0xFF
         if level == 0:
-            if self.dsp_active:
-                self.wet = 0.0
+            self.wet = 0.0
             return
-        self.dsp_active = True
         if mode < 8:
             self.fb = 0.80 + mode * 0.015
             self.damp = 0.25
@@ -356,8 +354,6 @@ class AhlVoice:
                     lp = en
                 atk = [s16(struct.unpack_from("<H", rom, p)[0]) / 32768.0 for p in range(st, lp - 1, 2)]
                 lop = [s16(struct.unpack_from("<H", rom, p)[0]) / 32768.0 for p in range(lp, en - 1, 2)]
-            if lop and self.loop_val == 0 and self.loop_exp == 0 and len(lop) <= 128 and max(abs(x) for x in lop) < 0.005:
-                lop = []
             if lop and (self.fmt == 2 or (lv == 0 and le == 0)) and len(lop) <= 128 and max(abs(x) for x in lop) < 0.005:
                 lop = []
             self.atk_pcm, self.loop_pcm = atk, lop
@@ -528,9 +524,9 @@ def render_midi(mid_path, wav_path, rom_path=None):
 
 
     def get_cur_vect():
-        if (vic_raw >> 21) & 1:
-            return 0x18000174
         pending = vic_raw & vic_en & ~vic_sel
+        if (pending >> 21) & 1:
+            return 0x18000174
         for s in range(16):
             if (vic_ctl[s] & 0x20) and ((pending >> (vic_ctl[s] & 0x1F)) & 1):
                 return vic_vect[s]
@@ -617,7 +613,7 @@ def render_midi(mid_path, wav_path, rom_path=None):
                                     clear_ch_fifos(ch)
                                     v.key_on(rom, wave_cache)
                                     v.armed = False
-                                elif val & 0x00040000:
+                                if val & 0x00040000:
                                     for av in voices:
                                         if av.armed:
                                             clear_ch_fifos(av.idx)
@@ -625,14 +621,8 @@ def render_midi(mid_path, wav_path, rom_path=None):
                                             av.armed = False
                             elif cmd == 0x4043:
                                 v.pitch_flags = (v.pitch_flags & ~0x00C00000) | (val & 0x00C00000)
-                                v.pitch_moving = bool(v.active and (v.pitch_flags & 0x00800000) and round(v.pitch_cur) != v.pitch_target)
+                                v.pitch_moving = bool(v.active and (v.pitch_flags & 0x00800000) and v.pitch_cur != v.pitch_target)
                             elif cmd == 0x4053:
-                                while ch in wave_fifo:
-                                    wave_fifo.remove(ch)
-                                if not v.loop_pcm:
-                                    v.active = False
-                                    v.armed = False
-                                    v.pitch_moving = False
                                 while ch in wave_fifo:
                                     wave_fifo.remove(ch)
                                 if not v.loop_pcm:
@@ -645,6 +635,7 @@ def render_midi(mid_path, wav_path, rom_path=None):
                                 v.armed = False
                                 v.pitch_moving = False
                                 v.wave_irq_sent = False
+                                v.env_moving = v.env2_moving = v.env_irq_en = False
                             else:
                                 v.pitch_reg = val & 0x1FFFF
                                 v.pitch_cur = float(v.pitch_reg)
@@ -808,7 +799,7 @@ def render_midi(mid_path, wav_path, rom_path=None):
         wait_irq_safe()
         vic_raw |= (1 << bit)
         cpsr_cur = mu.reg_read(UC_ARM_REG_CPSR)
-        if (cpsr_cur & 0x80) == 0 and get_cur_vect() != 0:
+        if (cpsr_cur & 0x80) == 0 and (vic_raw & vic_en & ~vic_sel) != 0 and get_cur_vect() != 0:
             saved_bus = (v_lo, v_hi, e_lo, e_hi,
                          mu.mem_read(0x1FFF0004, 2), mu.mem_read(0x1FFF000C, 2))
             ret_pc = mu.reg_read(UC_ARM_REG_PC)
